@@ -88,6 +88,91 @@ test("runWebSearch dispatches to the gemini backend for a whitelisted active mod
   assert.ok(result.contentText.indexOf("Grounded answer.") < result.contentText.indexOf("1. A"));
 });
 
+test("runWebSearch dispatches to the meta backend for a meta active model, bypassing file config", async () => {
+  const fakePi = ddgrStub("[]");
+  const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
+    config: { searchProvider: "deepseek" },
+    env: {},
+    activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-responses", baseUrl: "https://api.meta.ai/v1" },
+    modelRegistry: {
+      async getApiKeyAndHeaders() {
+        return { ok: true, apiKey: "meta-key" };
+      },
+    },
+    fetchImpl: async () => new Response(
+      JSON.stringify({
+        output: [
+          { type: "web_search_call", results: [{ title: "A", url: "https://example.com/a", snippet: "" }] },
+          { type: "message", content: [{ type: "output_text", text: "Grounded answer.", annotations: [] }] },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  });
+
+  assert.equal(fakePi.calls.length, 0);
+  assert.equal(result.details.provider, "meta");
+  assert.equal(result.details.answer, "Grounded answer.");
+  assert.equal(result.details.results.length, 1);
+  assert.ok(result.contentText.indexOf("Grounded answer.") < result.contentText.indexOf("1. A"));
+});
+
+test("runWebSearch env override bypasses an active Meta model", async () => {
+  const fakePi = ddgrStub(JSON.stringify([{ title: "A", url: "https://example.com", abstract: "S" }]));
+  const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
+    config: { searchProvider: "deepseek" },
+    env: { PI_WEB_SEARCH_PROVIDER: "ddgr" },
+    activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-responses", baseUrl: "https://api.meta.ai/v1" },
+    modelRegistry: { async getApiKeyAndHeaders() { throw new Error("must not be called"); } },
+  });
+  assert.equal(result.details.provider, "ddgr");
+  assert.equal(fakePi.calls.length, 1);
+});
+
+test("runWebSearch labels an unsourced Meta answer and exempts it from the empty streak", async () => {
+  const fakePi = ddgrStub("[]");
+  const streak = createEmptyStreak();
+  const options = {
+    config: { notifyAfterEmptyResults: 1 },
+    env: {},
+    streak,
+    activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-responses", baseUrl: "https://api.meta.ai/v1" },
+    modelRegistry: { async getApiKeyAndHeaders() { return { ok: true, apiKey: "key" }; } },
+    fetchImpl: async () => new Response(
+      JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Four.", annotations: [] }] }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  };
+  const result = await runWebSearch(fakePi, { query: "2 + 2" }, undefined, options);
+  assert.equal(result.details.provider, "meta");
+  assert.equal(result.details.answer, "Four.");
+  assert.deepEqual(result.details.results, []);
+  assert.equal(result.details.notice, undefined);
+  assert.match(result.contentText, /Four\./);
+  assert.match(result.contentText, /\(answered without web sources\)/);
+  assert.doesNotMatch(result.contentText, /No web_search results/);
+});
+
+test("runWebSearch counts an empty Meta result with no answer toward the streak with Meta advice", async () => {
+  const fakePi = ddgrStub("[]");
+  const streak = createEmptyStreak();
+  const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
+    config: { notifyAfterEmptyResults: 1 },
+    env: {},
+    streak,
+    activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-responses", baseUrl: "https://api.meta.ai/v1" },
+    modelRegistry: { async getApiKeyAndHeaders() { return { ok: true, apiKey: "key" }; } },
+    fetchImpl: async () => new Response(
+      JSON.stringify({ output: [] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  });
+  assert.equal(result.details.provider, "meta");
+  assert.equal(result.details.answer, undefined);
+  assert.match(result.contentText, /editing pi-web\.json has no effect while a \*meta\* model is active/);
+  assert.match(result.contentText, /PI_WEB_SEARCH_PROVIDER=ddgr/);
+});
+
 test("runWebSearch env override bypasses an active Gemini model", async () => {
   const fakePi = ddgrStub(JSON.stringify([{ title: "A", url: "https://example.com", abstract: "S" }]));
   const result = await runWebSearch(fakePi, { query: "example" }, undefined, {

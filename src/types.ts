@@ -21,6 +21,7 @@ export type WebSearchProvider = (typeof SEARCH_PROVIDERS)[keyof typeof SEARCH_PR
 export const SEARCH_BACKENDS = {
     ...SEARCH_PROVIDERS,
     GEMINI: "gemini",
+    META: "meta",
 } as const;
 
 export type WebSearchBackend = (typeof SEARCH_BACKENDS)[keyof typeof SEARCH_BACKENDS];

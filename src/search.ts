@@ -3,6 +3,8 @@ import { runDdgrSearch } from "./providers/ddgr/index.ts";
 import { runDeepSeekSearch } from "./providers/deepseek/index.ts";
 import { runGeminiSearch } from "./providers/gemini/index.ts";
 import type { GeminiActiveModel, GeminiModelRegistry } from "./providers/gemini/types.ts";
+import { runMetaSearch } from "./providers/meta/index.ts";
+import type { MetaActiveModel, MetaModelRegistry } from "./providers/meta/types.ts";
 import {
     chooseSearchProvider,
     PI_WEB_CONFIG_FILE,
@@ -98,6 +100,15 @@ export function normalizeSearchInput(input: WebSearchInput): NormalizedWebSearch
 
 export function renderSearchResults(details: WebSearchDetails): string {
     if (details.results.length === 0) {
+        if (details.answer) {
+            return [
+                `web_search results for: ${details.query}`,
+                "",
+                details.answer,
+                "",
+                "(answered without web sources)",
+            ].join("\n").trimEnd();
+        }
         return `No web_search results for: ${details.query}`;
     }
 
@@ -134,7 +145,7 @@ export async function runWebSearch(
         throw withAdvice(error, deps.streak, threshold, provider);
     }
 
-    if (details.results.length === 0) {
+    if (details.results.length === 0 && !details.answer) {
         if (deps.streak?.recordEmpty(threshold)) {
             details.notice = buildAdvice(provider, threshold);
         }
@@ -163,6 +174,13 @@ async function runProvider(
             modelRegistry: deps.modelRegistry as GeminiModelRegistry | undefined,
         });
     }
+    if (provider === SEARCH_BACKENDS.META) {
+        return runMetaSearch(input, signal, {
+            fetchImpl: deps.fetchImpl,
+            activeModel: deps.activeModel as MetaActiveModel | undefined,
+            modelRegistry: deps.modelRegistry as MetaModelRegistry | undefined,
+        });
+    }
     if (provider === SEARCH_PROVIDERS.DEEPSEEK) {
         return runDeepSeekSearch(input, signal, { fetchImpl: deps.fetchImpl, env: deps.env });
     }
@@ -176,6 +194,14 @@ function buildAdvice(provider: WebSearchBackend, threshold: number): string {
             "Gemini may answer without using Google Search grounding, which yields no sources.",
             `Consider switching providers: export ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DDGR} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DEEPSEEK} (editing ${PI_WEB_CONFIG_FILE} has no effect while a whitelisted *gemini* model is active),`,
             "switch away from the Gemini model, or rephrase the query.",
+        ].join(" ");
+    }
+    if (provider === SEARCH_BACKENDS.META) {
+        return [
+            `web_search produced no usable results for the last ${threshold} searches with provider "${provider}".`,
+            "Meta may answer without searching, which yields no sources.",
+            `Consider switching providers: export ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DDGR} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DEEPSEEK} (editing ${PI_WEB_CONFIG_FILE} has no effect while a *meta* model is active),`,
+            "switch away from the Meta model, or rephrase the query.",
         ].join(" ");
     }
     const alternative = provider === SEARCH_PROVIDERS.DEEPSEEK ? SEARCH_PROVIDERS.DDGR : SEARCH_PROVIDERS.DEEPSEEK;

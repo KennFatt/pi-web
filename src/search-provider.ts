@@ -108,6 +108,15 @@ export function isWhitelistedGeminiModel(
     );
 }
 
+const META_PROVIDER_PATTERN = /meta/i;
+const META_RESPONSES_API = "openai-responses";
+
+export function isMetaModel(
+    model?: ActiveModelRef | null,
+): model is ActiveModelRef & { id: string; provider: string; api: string } {
+    return Boolean(model?.id?.trim()) && META_PROVIDER_PATTERN.test(model?.provider ?? "") && model?.api === META_RESPONSES_API;
+}
+
 export interface ChooseSearchProviderInput {
     envValue?: string;
     fileValue?: string;
@@ -117,6 +126,7 @@ export interface ChooseSearchProviderInput {
 export function chooseSearchProvider(input: ChooseSearchProviderInput): WebSearchBackend {
     if (input.envValue?.trim()) return resolveSearchProvider(undefined, input.envValue);
     if (isWhitelistedGeminiModel(input.activeModel)) return SEARCH_BACKENDS.GEMINI;
+    if (isMetaModel(input.activeModel)) return SEARCH_BACKENDS.META;
     return resolveSearchProvider(input.fileValue, undefined);
 }
 
