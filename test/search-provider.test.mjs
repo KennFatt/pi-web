@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chooseSearchProvider, createEmptyStreak, isWhitelistedGeminiModel, readPiWebConfig, resolveSearchProvider } from "../src/search-provider.ts";
+import { chooseSearchProvider, createEmptyStreak, isMetaModel, isWhitelistedGeminiModel, readPiWebConfig, resolveSearchProvider } from "../src/search-provider.ts";
 
 function withConfigFile(content, run) {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-config-"));
@@ -81,6 +81,51 @@ test("isWhitelistedGeminiModel rejects non-Gemini and proxy models", () => {
   assert.equal(isWhitelistedGeminiModel(undefined), false);
   assert.equal(isWhitelistedGeminiModel(null), false);
   assert.equal(isWhitelistedGeminiModel({}), false);
+});
+
+test("isMetaModel accepts meta providers on the Responses API", () => {
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", provider: "meta", api: "openai-responses" }), true);
+  assert.equal(isMetaModel({ id: "muse-spark-1.3-contributor", provider: "Meta", api: "openai-responses" }), true);
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", provider: "my-meta-proxy", api: "openai-responses" }), true);
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", provider: "acme-meta-2", api: "openai-responses" }), true);
+});
+
+test("isMetaModel rejects non-Meta, non-Responses, and incomplete models", () => {
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", provider: "meta", api: "openai-completions" }), false);
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", provider: "meta", api: "anthropic-messages" }), false);
+  assert.equal(isMetaModel({ id: "gpt-5", provider: "openai", api: "openai-responses" }), false);
+  assert.equal(isMetaModel({ id: "gemini-3.8-flash", provider: "google", api: "openai-responses" }), false);
+  assert.equal(isMetaModel({ id: "", provider: "meta", api: "openai-responses" }), false);
+  assert.equal(isMetaModel({ id: "   ", provider: "meta", api: "openai-responses" }), false);
+  assert.equal(isMetaModel({ provider: "meta", api: "openai-responses" }), false);
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", api: "openai-responses" }), false);
+  assert.equal(isMetaModel({ id: "muse-ember-1.1", provider: "meta" }), false);
+  assert.equal(isMetaModel(undefined), false);
+  assert.equal(isMetaModel(null), false);
+  assert.equal(isMetaModel({}), false);
+});
+
+test("chooseSearchProvider selects meta for a meta active model over file config", () => {
+  const activeModel = { id: "muse-ember-1.1", provider: "meta", api: "openai-responses" };
+  assert.equal(chooseSearchProvider({ activeModel }), "meta");
+  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel }), "meta");
+  assert.equal(chooseSearchProvider({ fileValue: "ddgr", activeModel }), "meta");
+});
+
+test("chooseSearchProvider lets the environment override an active Meta model", () => {
+  const activeModel = { id: "muse-ember-1.1", provider: "meta", api: "openai-responses" };
+  assert.equal(chooseSearchProvider({ envValue: "ddgr", fileValue: "deepseek", activeModel }), "ddgr");
+  assert.equal(chooseSearchProvider({ envValue: "deepseek", activeModel }), "deepseek");
+});
+
+test("chooseSearchProvider falls back to file config for non-Meta models", () => {
+  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-completions" } }), "deepseek");
+  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel: { id: "gpt-5", provider: "openai", api: "openai-responses" } }), "deepseek");
+});
+
+test("chooseSearchProvider rejects meta as an env or file value", () => {
+  assert.throws(() => chooseSearchProvider({ envValue: "meta" }), /unknown web_search provider "meta"/);
+  assert.throws(() => resolveSearchProvider("meta", undefined), /unknown web_search provider "meta"/);
 });
 
 test("chooseSearchProvider selects gemini for a whitelisted active model", () => {
