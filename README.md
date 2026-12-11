@@ -2,15 +2,15 @@
 
 Pi extension package that adds bounded web search and page extraction tools using local system CLIs.
 
-- `web_search` searches with a selectable provider: [`ddgr`](https://github.com/jarun/ddgr) by default, the [DeepSeek Search API](https://api-docs.deepseek.com/guides/search/), Google Gemini Search Grounding on whitelisted `*gemini*` models, or Meta search grounding when the active model's provider contains `meta` on the `openai-responses` API.
+- `web_search` searches with a selectable provider: [`ddgr`](https://github.com/jarun/ddgr) by default, the [DeepSeek Search API](https://api-docs.deepseek.com/guides/search/), Google Gemini Search Grounding on whitelisted `*gemini*` models in `auto` mode, or Meta search grounding when the active model's provider contains `meta` on the `openai-responses` API in `auto` mode.
 - `web_fetch` wraps the [`web-fetch`](https://github.com/kennanfattahillah/core) shell command, which internally orchestrates trafilatura, shot-scraper, and curl with caching.
 
 ## Status
 
 Implemented:
 
-- `web_search` tool with four backends: `ddgr --json` (default), the DeepSeek Search API, Gemini Search Grounding (automatic on whitelisted `*gemini*` models), and Meta search grounding (automatic on `*meta*` models using the `openai-responses` API)
-- provider selection through `PI_WEB_SEARCH_PROVIDER`, the active model, and `pi-web.json`, with ddgr as the default
+- `web_search` tool with four backends: `ddgr --json` (default), the DeepSeek Search API, Gemini Search Grounding (on whitelisted `*gemini*` models in `auto`/unset mode), and Meta search grounding (on `*meta*` models using the `openai-responses` API in `auto`/unset mode)
+- provider selection through `PI_WEB_SEARCH_PROVIDER` and `pi-web.json` (values `ddgr`, `deepseek`, or `auto`; unset behaves like `auto`), the active model, with `ddgr` as the ultimate default
 - a warning after repeated searches produce no usable results, so a rate-limited or blocked provider is visible
 - `web_fetch` tool as a thin proxy to the `web-fetch` shell function
 - default USA search region (`us-en`)
@@ -54,33 +54,37 @@ pi -e .
 
 ## Search providers
 
-`web_search` uses `ddgr` unless you select the DeepSeek Search API, run a whitelisted `*gemini*` model, or run a `*meta*` model on the `openai-responses` API. Selection is extension-owned configuration, not a Pi setting. Precedence, highest first:
+Selection is extension-owned configuration, not a Pi setting. Both `PI_WEB_SEARCH_PROVIDER` and the `searchProvider` field in `~/.pi/agent/pi-web.json` accept the same three values (trimmed, case-insensitive): `ddgr`, `deepseek`, or `auto`. Unset behaves like `auto`. An explicit `ddgr`/`deepseek` value pins that dedicated backend regardless of the active model; `auto` (or unset) uses the active model's native backend if it has one, otherwise falls back to the dedicated value set in the other setting source, otherwise `ddgr`. Precedence, highest first:
 
-| Source | Value |
-|---|---|
-| `PI_WEB_SEARCH_PROVIDER` | `ddgr` or `deepseek`; overrides everything |
-| active model | `gemini` when the model matches the Gemini whitelist below |
-| active model | `meta` when the provider contains `meta` (case-insensitive) and the API is `openai-responses` |
-| `~/.pi/agent/pi-web.json` | `{"searchProvider": "deepseek", "notifyAfterEmptyResults": 3}` |
-| default | `ddgr` |
+| Priority | Source | Effect |
+|---|---|---|
+| 1 | `PI_WEB_SEARCH_PROVIDER` (when set) | `ddgr`/`deepseek` pin that backend; `auto` enables native detection; still overrides the file as the primary selection |
+| 2 | `~/.pi/agent/pi-web.json` `searchProvider` (when set) | Same three values, for example `{"searchProvider": "deepseek", "notifyAfterEmptyResults": 3}`; `ddgr`/`deepseek` here beat native detection; when the env says `auto`, a `ddgr`/`deepseek` file value becomes the unsupported-model fallback |
+| 3 | Active model detection (`auto`/unset only) | `gemini` when the model matches the Gemini whitelist below; `meta` when the provider contains `meta` (case-insensitive) and the API is `openai-responses` |
+| 4 | Dedicated fallback (`auto`/unset with no native backend) | The `ddgr`/`deepseek` value from the other setting source, if any |
+| 5 | Ultimate default | `ddgr`, only when no dedicated fallback is set anywhere |
 
-When `PI_WEB_SEARCH_PROVIDER` is unset and a whitelisted `*gemini*` model is active, Gemini wins over `pi-web.json` (for example, a `deepseek` file value is bypassed); likewise a Meta model wins over `pi-web.json`. Any other model keeps the file/default routing. Neither `gemini` nor `meta` can be selected via `PI_WEB_SEARCH_PROVIDER` or `pi-web.json`; set the env var to `ddgr` or `deepseek` to bypass the automatic backend.
+Worked examples: env unset + file `deepseek` + a Gemini model runs deepseek (pinned); env `auto` + file `deepseek` + a Gemini model runs Gemini (native wins in `auto` mode); env `auto` + file `deepseek` + a non-native model (for example Claude) runs deepseek (fallback from the other setting, not a hard-coded `ddgr`); file `auto` or unset everywhere + a non-native model runs `ddgr`.
+
+Behaviour change: an existing `pi-web.json` `ddgr`/`deepseek` value on a Gemini or Meta model previously had no effect while that model was active (the native backend won); it now pins the dedicated backend. Set the value to `auto` in either source to restore native behaviour.
+
+`gemini` and `meta` are not accepted as config values in either source; they remain detection-only results of `auto`/unset mode. Setting either one fails the tool call with an unknown-provider error listing `ddgr`, `deepseek`, and `auto`.
 
 `~/.pi/agent/pi-web.json` is read on every search, so an edit applies to the next call without restarting Pi. Malformed JSON or an unknown value fails the tool call with an error naming the file rather than silently falling back.
 
 The DeepSeek provider reads its credential from `DEEPSEEK_API_KEY` and always calls `https://api.deepseek.com/v1/tools/search`; there is no endpoint setting. Searches are billed per successful request (see the DeepSeek guide), which is why `ddgr` stays the default.
 
-#### Gemini Search Grounding (automatic)
+#### Gemini Search Grounding (auto mode)
 
-On a whitelisted `*gemini*` model, `web_search` calls Google's `generateContent` with Search Grounding and returns the synthesized answer with inline `[1]` citations above the ranked source list. The whitelist requires both: the model ID contains `gemini` (case-insensitive) and the provider/API is `google-oauth-v2` (`google-code-assist`) or `google` (`google-generative-ai`). Third-party `*gemini*` proxies (`openrouter`, `github-copilot`, `vercel-ai-gateway`, `opencode`, `radius`) and `google-vertex` ADC are not supported.
+On a whitelisted `*gemini*` model in `auto`/unset mode (that is, unless `ddgr` or `deepseek` is pinned), `web_search` calls Google's `generateContent` with Search Grounding and returns the synthesized answer with inline `[1]` citations above the ranked source list. The whitelist requires both: the model ID contains `gemini` (case-insensitive) and the provider/API is `google-oauth-v2` (`google-code-assist`) or `google` (`google-generative-ai`). Third-party `*gemini*` proxies (`openrouter`, `github-copilot`, `vercel-ai-gateway`, `opencode`, `radius`) and `google-vertex` ADC are not supported.
 
 Credentials come from the active model's Pi auth (`ctx.modelRegistry.getApiKeyAndHeaders`): run `/login` for `google-oauth-v2`, or set `GEMINI_API_KEY` for `google`. There is no new env var or config key. The search model is pinned to `gemini-3.8-flash-low` on Code Assist and `gemini-3.8-flash` on the Gemini Developer API with `LOW` thinking, rather than using the active model ID. Source URLs are kept as returned (often `vertexaisearch.cloud.google.com/...` redirects); use `web_fetch` to follow them. On the Gemini Developer API Paid Tier, Search Grounding includes 5,000 free search requests/month across Gemini 3+ models, then $14 per 1,000 search queries plus token rates; it is unavailable on the Free Tier for Gemini 3+ models. If Gemini answers without searching, `groundingChunks` is empty and the call counts as an empty result with a Gemini-specific notice.
 
-#### Meta Search Grounding (automatic)
+#### Meta Search Grounding (auto mode)
 
-When the active model's provider contains `meta` (case-insensitive), its API is `openai-responses`, and the model ID is non-empty, `web_search` calls the Meta Responses API (`POST {baseUrl}/responses`, falling back to `https://api.meta.ai/v1`) with the built-in `web_search` tool. Unlike Gemini, the search driver is the active model itself (its ID is sent verbatim), always with `reasoning.effort: "minimal"` — the lowest supported effort (`"none"` is rejected and omitting the field defaults to a high/max effort). The request asks for `web_search_call.results`, and results from all search calls in the response are merged, deduped by URL, and sliced to `maxResults`; `url_citation` annotations are only a fallback source list when no search-call results are present, and no inline citation markers are inserted. Snippets are carried through when the server returns them, but may be empty.
+When the active model's provider contains `meta` (case-insensitive), its API is `openai-responses`, and the model ID is non-empty, in `auto`/unset mode (that is, unless `ddgr` or `deepseek` is pinned), `web_search` calls the Meta Responses API (`POST {baseUrl}/responses`, falling back to `https://api.meta.ai/v1`) with the built-in `web_search` tool. Unlike Gemini, the search driver is the active model itself (its ID is sent verbatim), always with `reasoning.effort: "minimal"` — the lowest supported effort (`"none"` is rejected and omitting the field defaults to a high/max effort). The request asks for `web_search_call.results`, and results from all search calls in the response are merged, deduped by URL, and sliced to `maxResults`; `url_citation` annotations are only a fallback source list when no search-call results are present, and no inline citation markers are inserted. Snippets are carried through when the server returns them, but may be empty.
 
-Credentials come from the active model's Pi auth through the model registry (for example `META_API_KEY` or `/login`); there is no new env var or config key. Every `web_search` on a Meta model is a billed model call plus server-side search, bounded by the shared `timeoutMs` (10s default, 30s max). If the Meta model answers without searching, the answer is returned labelled `(answered without web sources)` with an empty source list and does not count toward the empty-result advice; an answerless empty Meta result does count and produces a Meta-specific notice. `site`, `region`, `timeRange`, and `safeSearch` are ignored by this backend.
+Credentials come from the active model's Pi auth through the model registry (for example `META_API_KEY` or `/login`); there is no new env var or config key. Every `web_search` routed to this backend is a billed model call plus server-side search, bounded by the shared `timeoutMs` (10s default, 30s max). If the Meta model answers without searching, the answer is returned labelled `(answered without web sources)` with an empty source list and does not count toward the empty-result advice; an answerless empty Meta result does count and produces a Meta-specific notice. `site`, `region`, `timeRange`, and `safeSearch` are ignored by this backend.
 
 ### Empty-result advice
 

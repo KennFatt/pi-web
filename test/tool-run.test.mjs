@@ -57,10 +57,10 @@ test("runWebSearch prefers the environment provider override", async () => {
   assert.equal(fakePi.calls.length, 1);
 });
 
-test("runWebSearch dispatches to the gemini backend for a whitelisted active model", async () => {
+test("runWebSearch dispatches to the gemini backend for a whitelisted active model in auto mode", async () => {
   const fakePi = ddgrStub("[]");
   const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
-    config: { searchProvider: "deepseek" },
+    config: { searchProvider: "auto" },
     env: {},
     activeModel: { id: "gemini-3.8-flash", provider: "google-oauth-v2", api: "google-code-assist", baseUrl: "https://daily-cloudcode-pa.googleapis.com/v1internal" },
     modelRegistry: {
@@ -88,10 +88,10 @@ test("runWebSearch dispatches to the gemini backend for a whitelisted active mod
   assert.ok(result.contentText.indexOf("Grounded answer.") < result.contentText.indexOf("1. A"));
 });
 
-test("runWebSearch dispatches to the meta backend for a meta active model, bypassing file config", async () => {
+test("runWebSearch dispatches to the meta backend for a meta active model in auto mode", async () => {
   const fakePi = ddgrStub("[]");
   const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
-    config: { searchProvider: "deepseek" },
+    config: { searchProvider: "auto" },
     env: {},
     activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-responses", baseUrl: "https://api.meta.ai/v1" },
     modelRegistry: {
@@ -127,6 +127,56 @@ test("runWebSearch env override bypasses an active Meta model", async () => {
   });
   assert.equal(result.details.provider, "ddgr");
   assert.equal(fakePi.calls.length, 1);
+});
+
+test("runWebSearch dispatches to file-pinned deepseek on a gemini active model", async () => {
+  const fakePi = ddgrStub("[]");
+  const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
+    config: { searchProvider: "deepseek" },
+    env: { DEEPSEEK_API_KEY: "secret" },
+    activeModel: { id: "gemini-3.8-flash", provider: "google-oauth-v2", api: "google-code-assist", baseUrl: "https://daily-cloudcode-pa.googleapis.com/v1internal" },
+    modelRegistry: { async getApiKeyAndHeaders() { throw new Error("must not be called"); } },
+    fetchImpl: async () => new Response(
+      JSON.stringify({ results: [{ title: "A", url: "https://example.com/a", snippet: "S" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  });
+  assert.equal(fakePi.calls.length, 0);
+  assert.equal(result.details.provider, "deepseek");
+  assert.equal(result.details.results.length, 1);
+});
+
+test("runWebSearch dispatches to file-pinned deepseek on a meta active model", async () => {
+  const fakePi = ddgrStub("[]");
+  const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
+    config: { searchProvider: "deepseek" },
+    env: { DEEPSEEK_API_KEY: "secret" },
+    activeModel: { id: "muse-ember-1.1", provider: "meta", api: "openai-responses", baseUrl: "https://api.meta.ai/v1" },
+    modelRegistry: { async getApiKeyAndHeaders() { throw new Error("must not be called"); } },
+    fetchImpl: async () => new Response(
+      JSON.stringify({ results: [{ title: "A", url: "https://example.com/a", snippet: "S" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  });
+  assert.equal(fakePi.calls.length, 0);
+  assert.equal(result.details.provider, "deepseek");
+  assert.equal(result.details.results.length, 1);
+});
+
+test("runWebSearch falls back to file deepseek in env auto mode on a non-native model", async () => {
+  const fakePi = ddgrStub("[]");
+  const result = await runWebSearch(fakePi, { query: "example" }, undefined, {
+    config: { searchProvider: "deepseek" },
+    env: { PI_WEB_SEARCH_PROVIDER: "auto", DEEPSEEK_API_KEY: "secret" },
+    activeModel: { id: "gpt-5", provider: "openai", api: "openai-responses" },
+    fetchImpl: async () => new Response(
+      JSON.stringify({ results: [{ title: "A", url: "https://example.com/a", snippet: "S" }] }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ),
+  });
+  assert.equal(fakePi.calls.length, 0);
+  assert.equal(result.details.provider, "deepseek");
+  assert.equal(result.details.results.length, 1);
 });
 
 test("runWebSearch labels an unsourced Meta answer and exempts it from the empty streak", async () => {
@@ -169,7 +219,8 @@ test("runWebSearch counts an empty Meta result with no answer toward the streak 
   });
   assert.equal(result.details.provider, "meta");
   assert.equal(result.details.answer, undefined);
-  assert.match(result.contentText, /editing pi-web\.json has no effect while a \*meta\* model is active/);
+  assert.doesNotMatch(result.contentText, /has no effect/);
+  assert.match(result.contentText, /"searchProvider" to "ddgr" or "deepseek" in pi-web\.json/);
   assert.match(result.contentText, /PI_WEB_SEARCH_PROVIDER=ddgr/);
 });
 
@@ -203,6 +254,8 @@ test("runWebSearch counts empty Gemini grounding toward the streak with Gemini a
   assert.equal(result.details.provider, "gemini");
   assert.equal(result.details.answer, undefined);
   assert.match(result.contentText, /Gemini may answer without using Google Search grounding/);
+  assert.doesNotMatch(result.contentText, /has no effect/);
+  assert.match(result.contentText, /PI_WEB_SEARCH_PROVIDER=ddgr/);
 });
 
 test("runWebSearch does not count a caller abort on Gemini toward the empty streak", async () => {
@@ -252,6 +305,7 @@ test("runWebSearch notifies once the empty streak threshold is crossed", async (
 
   const second = await runWebSearch(fakePi, { query: "example" }, undefined, options);
   assert.match(second.contentText, /Consider switching providers/);
+  assert.match(second.contentText, /PI_WEB_SEARCH_PROVIDER=auto/);
 
   const third = await runWebSearch(fakePi, { query: "example" }, undefined, options);
   assert.equal(third.details.notice, undefined);
