@@ -14,12 +14,14 @@ export const WEB_FETCH_PROBE_TIMEOUT_MS = 2_000;
 export const SEARCH_PROVIDERS = {
     DDGR: "ddgr",
     DEEPSEEK: "deepseek",
+    AUTO: "auto",
 } as const;
 
 export type WebSearchProvider = (typeof SEARCH_PROVIDERS)[keyof typeof SEARCH_PROVIDERS];
 
 export const SEARCH_BACKENDS = {
-    ...SEARCH_PROVIDERS,
+    DDGR: SEARCH_PROVIDERS.DDGR,
+    DEEPSEEK: SEARCH_PROVIDERS.DEEPSEEK,
     GEMINI: "gemini",
     META: "meta",
 } as const;

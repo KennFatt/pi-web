@@ -52,14 +52,9 @@ export function resolveSearchProvider(
     fileValue?: string,
     envValue?: string,
 ): WebSearchProvider {
-    const raw = envValue?.trim() || fileValue?.trim();
-    if (!raw) return DEFAULT_SEARCH_PROVIDER;
-
-    const provider = matchProvider(raw);
-    if (!provider) {
-        throw new Error(`unknown web_search provider "${raw}"; use one of: ${Object.values(SEARCH_PROVIDERS).join(", ")}`);
-    }
-    return provider;
+    const envSelection = parseSelection(envValue);
+    if (envSelection) return envSelection;
+    return parseSelection(fileValue) ?? DEFAULT_SEARCH_PROVIDER;
 }
 
 export interface EmptyStreak {
@@ -124,10 +119,17 @@ export interface ChooseSearchProviderInput {
 }
 
 export function chooseSearchProvider(input: ChooseSearchProviderInput): WebSearchBackend {
-    if (input.envValue?.trim()) return resolveSearchProvider(undefined, input.envValue);
+    const envSelection = parseSelection(input.envValue);
+    const fileSelection = parseSelection(input.fileValue);
+    const primary = envSelection ?? fileSelection;
+    if (isDedicatedProvider(primary)) return primary;
     if (isWhitelistedGeminiModel(input.activeModel)) return SEARCH_BACKENDS.GEMINI;
     if (isMetaModel(input.activeModel)) return SEARCH_BACKENDS.META;
-    return resolveSearchProvider(input.fileValue, undefined);
+    // Primary was auto/unset, so any dedicated value here came from the other
+    // setting source and acts as the fallback for a model with no native backend.
+    if (isDedicatedProvider(fileSelection)) return fileSelection;
+    if (isDedicatedProvider(envSelection)) return envSelection;
+    return SEARCH_PROVIDERS.DDGR;
 }
 
 function matchProvider(value: string): WebSearchProvider | undefined {
@@ -137,9 +139,24 @@ function matchProvider(value: string): WebSearchProvider | undefined {
             return SEARCH_PROVIDERS.DDGR;
         case SEARCH_PROVIDERS.DEEPSEEK:
             return SEARCH_PROVIDERS.DEEPSEEK;
+        case SEARCH_PROVIDERS.AUTO:
+            return SEARCH_PROVIDERS.AUTO;
         default:
             return undefined;
     }
+}
+
+function parseSelection(value: string | undefined): WebSearchProvider | undefined {
+    if (!value?.trim()) return undefined;
+    const provider = matchProvider(value);
+    if (!provider) {
+        throw new Error(`unknown web_search provider "${value.trim()}"; use one of: ${Object.values(SEARCH_PROVIDERS).join(", ")}`);
+    }
+    return provider;
+}
+
+function isDedicatedProvider(value: WebSearchProvider | undefined): value is typeof SEARCH_PROVIDERS.DDGR | typeof SEARCH_PROVIDERS.DEEPSEEK {
+    return value === SEARCH_PROVIDERS.DDGR || value === SEARCH_PROVIDERS.DEEPSEEK;
 }
 
 function parseProvider(value: unknown, filePath: string): WebSearchProvider {

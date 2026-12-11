@@ -192,7 +192,7 @@ function buildAdvice(provider: WebSearchBackend, threshold: number): string {
         return [
             `web_search produced no usable results for the last ${threshold} searches with provider "${provider}".`,
             "Gemini may answer without using Google Search grounding, which yields no sources.",
-            `Consider switching providers: export ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DDGR} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DEEPSEEK} (editing ${PI_WEB_CONFIG_FILE} has no effect while a whitelisted *gemini* model is active),`,
+            `Consider switching providers: set "searchProvider" to "${SEARCH_PROVIDERS.DDGR}" or "${SEARCH_PROVIDERS.DEEPSEEK}" in ${PI_WEB_CONFIG_FILE} or export ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DDGR} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DEEPSEEK} to pin a dedicated backend,`,
             "switch away from the Gemini model, or rephrase the query.",
         ].join(" ");
     }
@@ -200,15 +200,15 @@ function buildAdvice(provider: WebSearchBackend, threshold: number): string {
         return [
             `web_search produced no usable results for the last ${threshold} searches with provider "${provider}".`,
             "Meta may answer without searching, which yields no sources.",
-            `Consider switching providers: export ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DDGR} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DEEPSEEK} (editing ${PI_WEB_CONFIG_FILE} has no effect while a *meta* model is active),`,
+            `Consider switching providers: set "searchProvider" to "${SEARCH_PROVIDERS.DDGR}" or "${SEARCH_PROVIDERS.DEEPSEEK}" in ${PI_WEB_CONFIG_FILE} or export ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DDGR} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.DEEPSEEK} to pin a dedicated backend,`,
             "switch away from the Meta model, or rephrase the query.",
         ].join(" ");
     }
     const alternative = provider === SEARCH_PROVIDERS.DEEPSEEK ? SEARCH_PROVIDERS.DDGR : SEARCH_PROVIDERS.DEEPSEEK;
     return [
         `web_search produced no usable results for the last ${threshold} searches with provider "${provider}".`,
-        `Consider switching providers: set "searchProvider" to "${alternative}" in ${PI_WEB_CONFIG_FILE}`,
-        `or export ${PI_WEB_PROVIDER_ENV}=${alternative}, or rephrase the query.`,
+        `Consider switching providers: set "searchProvider" to "${alternative}" or "${SEARCH_PROVIDERS.AUTO}" in ${PI_WEB_CONFIG_FILE}`,
+        `or export ${PI_WEB_PROVIDER_ENV}=${alternative} or ${PI_WEB_PROVIDER_ENV}=${SEARCH_PROVIDERS.AUTO}, or rephrase the query.`,
     ].join(" ");
 }
 

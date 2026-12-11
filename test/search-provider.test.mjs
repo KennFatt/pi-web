@@ -34,6 +34,13 @@ test("resolveSearchProvider rejects an unknown value", () => {
   assert.throws(() => resolveSearchProvider(undefined, "bing"), /unknown web_search provider "bing"/);
 });
 
+test("resolveSearchProvider accepts auto from either source", () => {
+  assert.equal(resolveSearchProvider("auto", undefined), "auto");
+  assert.equal(resolveSearchProvider(undefined, "auto"), "auto");
+  assert.equal(resolveSearchProvider("deepseek", "auto"), "auto");
+  assert.equal(resolveSearchProvider("deepseek", " AUTO "), "auto");
+});
+
 test("readPiWebConfig returns defaults without a file", () => {
   withConfigFile(undefined, (file) => {
     assert.deepEqual(readPiWebConfig(file), {});
@@ -43,6 +50,12 @@ test("readPiWebConfig returns defaults without a file", () => {
 test("readPiWebConfig reads the provider and threshold", () => {
   withConfigFile(JSON.stringify({ searchProvider: "deepseek", notifyAfterEmptyResults: 5 }), (file) => {
     assert.deepEqual(readPiWebConfig(file), { searchProvider: "deepseek", notifyAfterEmptyResults: 5 });
+  });
+});
+
+test("readPiWebConfig accepts auto as the provider", () => {
+  withConfigFile(JSON.stringify({ searchProvider: "auto" }), (file) => {
+    assert.deepEqual(readPiWebConfig(file), { searchProvider: "auto" });
   });
 });
 
@@ -105,11 +118,18 @@ test("isMetaModel rejects non-Meta, non-Responses, and incomplete models", () =>
   assert.equal(isMetaModel({}), false);
 });
 
-test("chooseSearchProvider selects meta for a meta active model over file config", () => {
+test("chooseSearchProvider selects meta for a meta active model in auto or unset mode", () => {
   const activeModel = { id: "muse-ember-1.1", provider: "meta", api: "openai-responses" };
   assert.equal(chooseSearchProvider({ activeModel }), "meta");
-  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel }), "meta");
-  assert.equal(chooseSearchProvider({ fileValue: "ddgr", activeModel }), "meta");
+  assert.equal(chooseSearchProvider({ fileValue: "auto", activeModel }), "meta");
+  assert.equal(chooseSearchProvider({ envValue: "auto", activeModel }), "meta");
+  assert.equal(chooseSearchProvider({ envValue: "auto", fileValue: "deepseek", activeModel }), "meta");
+});
+
+test("chooseSearchProvider lets a dedicated file value pin over an active Meta model", () => {
+  const activeModel = { id: "muse-ember-1.1", provider: "meta", api: "openai-responses" };
+  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel }), "deepseek");
+  assert.equal(chooseSearchProvider({ fileValue: "ddgr", activeModel }), "ddgr");
 });
 
 test("chooseSearchProvider lets the environment override an active Meta model", () => {
@@ -125,13 +145,22 @@ test("chooseSearchProvider falls back to file config for non-Meta models", () =>
 
 test("chooseSearchProvider rejects meta as an env or file value", () => {
   assert.throws(() => chooseSearchProvider({ envValue: "meta" }), /unknown web_search provider "meta"/);
+  assert.throws(() => chooseSearchProvider({ fileValue: "meta" }), /unknown web_search provider "meta"/);
   assert.throws(() => resolveSearchProvider("meta", undefined), /unknown web_search provider "meta"/);
 });
 
-test("chooseSearchProvider selects gemini for a whitelisted active model", () => {
+test("chooseSearchProvider selects gemini for a whitelisted active model in auto or unset mode", () => {
   const activeModel = { id: "gemini-3.8-flash", provider: "google-oauth-v2", api: "google-code-assist" };
   assert.equal(chooseSearchProvider({ activeModel }), "gemini");
-  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel }), "gemini");
+  assert.equal(chooseSearchProvider({ fileValue: "auto", activeModel }), "gemini");
+  assert.equal(chooseSearchProvider({ envValue: "auto", activeModel }), "gemini");
+  assert.equal(chooseSearchProvider({ envValue: "auto", fileValue: "deepseek", activeModel }), "gemini");
+});
+
+test("chooseSearchProvider lets a dedicated file value pin over an active Gemini model", () => {
+  const activeModel = { id: "gemini-3.8-flash", provider: "google-oauth-v2", api: "google-code-assist" };
+  assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel }), "deepseek");
+  assert.equal(chooseSearchProvider({ fileValue: "ddgr", activeModel }), "ddgr");
 });
 
 test("chooseSearchProvider lets the environment override an active Gemini model", () => {
@@ -143,6 +172,27 @@ test("chooseSearchProvider lets the environment override an active Gemini model"
 test("chooseSearchProvider falls back to file config for non-Gemini models", () => {
   assert.equal(chooseSearchProvider({ fileValue: "deepseek", activeModel: { id: "claude-sonnet-4-6", provider: "google-oauth-v2", api: "google-code-assist" } }), "deepseek");
   assert.equal(chooseSearchProvider({}), "ddgr");
+});
+
+test("chooseSearchProvider uses the dedicated value from the other source when auto has no native backend", () => {
+  const activeModel = { id: "gpt-5", provider: "openai", api: "openai-responses" };
+  assert.equal(chooseSearchProvider({ envValue: "auto", fileValue: "deepseek", activeModel }), "deepseek");
+  assert.equal(chooseSearchProvider({ envValue: "auto", fileValue: "ddgr", activeModel }), "ddgr");
+  assert.equal(chooseSearchProvider({ envValue: " AUTO ", fileValue: "deepseek", activeModel }), "deepseek");
+  assert.equal(chooseSearchProvider({ envValue: "auto", activeModel }), "ddgr");
+  assert.equal(chooseSearchProvider({ fileValue: "auto", activeModel }), "ddgr");
+});
+
+test("chooseSearchProvider rejects gemini as an env or file value", () => {
+  assert.throws(() => chooseSearchProvider({ envValue: "gemini" }), /unknown web_search provider "gemini"/);
+  assert.throws(() => chooseSearchProvider({ fileValue: "gemini" }), /unknown web_search provider "gemini"/);
+});
+
+test("chooseSearchProvider ignores a blank env value and honors case-insensitive values", () => {
+  const activeModel = { id: "gemini-3.8-flash", provider: "google-oauth-v2", api: "google-code-assist" };
+  assert.equal(chooseSearchProvider({ envValue: "  ", fileValue: "deepseek", activeModel }), "deepseek");
+  assert.equal(chooseSearchProvider({ envValue: "  ", fileValue: "auto", activeModel }), "gemini");
+  assert.equal(chooseSearchProvider({ envValue: "DeepSeek", activeModel }), "deepseek");
 });
 
 test("createEmptyStreak reports once when the threshold is crossed", () => {
